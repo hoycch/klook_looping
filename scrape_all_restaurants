@@ -1,0 +1,125 @@
+import undetected_chromedriver as uc
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.common.exceptions import TimeoutException, NoSuchElementException
+import time
+
+# ================= CONFIG =================
+URL = "https://www.klook.com/zh-CN/search/result/?search_landing=true&front_id=57&template_id=4&spm=Home_AllNodePopup.Home.BusinessEntry%3A%3A%3A%3ACategory_LIST&clickId=703b9e485c&sort=most_relevant&price_to=444&currency=HKD&instant=true&page=1"          # ← CHANGE THIS
+TIMEOUT = 15                     # seconds
+SLEEP_BETWEEN_PAGES = 2.1        # gentle delay – increase if blocked
+HEADLESS = False                 # Set True in production (but many sites detect headless more aggressively)
+
+# ================= SETUP =================
+options = uc.ChromeOptions()
+# options.add_argument("--headless")          # ← uncomment for headless (but test first – many sites hate it)
+options.add_argument("--no-sandbox")
+options.add_argument("--disable-blink-features=AutomationControlled")
+options.add_argument("--disable-dev-shm-usage")
+
+# You can also force a specific Chrome version if needed:
+# driver = uc.Chrome(version_main=128, options=options)   # example
+
+driver = uc.Chrome(
+    version_main=145,
+    browser_executable_path=r"C:\Program Files\Google\Chrome\Application\chrome.exe",  # ← adjust path
+    options=options,
+    use_subprocess=True
+)
+
+driver.set_page_load_timeout(30)
+
+all_titles = []
+
+try:
+    driver.get(URL)
+    print("→ Page loaded. Starting collection...\n")
+
+    page = 1
+
+    while True:
+        print(f"Page {page} ... ", end="")
+
+        # Wait for card titles to appear
+        try:
+            WebDriverWait(driver, TIMEOUT).until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, ".card-title"))
+            )
+        except TimeoutException:
+            print("→ No .card-title elements found → probably finished or error")
+            break
+
+        # Collect titles on current page
+        card_elements = driver.find_elements(By.CSS_SELECTOR, ".card-title")
+        current_titles = [el.text.strip() for el in card_elements if el.text and el.text.strip()]
+
+        all_titles.extend(current_titles)
+        print(f"found {len(current_titles)} items  (total: {len(all_titles)})")
+
+        # Locate next button icon
+        try:
+            next_icon = driver.find_element(By.CSS_SELECTOR, ".klk-icon-icon_navigation_chevron_right_xs")
+            next_container = next_icon.find_element(By.XPATH, "..")  # parent element
+        except NoSuchElementException:
+            print("→ Next button (chevron icon) not found → stopping")
+            break
+
+        # Check disabled state via class on parent
+        classes = next_container.get_attribute("class") or ""
+        if "klk-pagination-next-btn-disabled" in classes.split():
+            print("→ Next button is disabled → collection complete!")
+            break
+
+        # Scroll to button + click (helps with lazy JS / intersection observer issues)
+        try:
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'center'});", next_icon)
+            time.sleep(0.6)
+
+            # Prefer clicking the icon itself; fallback to container if needed
+            try:
+                next_icon.click()
+            except:
+                next_container.click()
+
+            time.sleep(SLEEP_BETWEEN_PAGES + 0.3 * (page % 3))   # tiny jitter
+
+        except Exception as click_err:
+            print(f"→ Click failed: {click_err.__class__.__name__}")
+            # Last desperate attempt
+            try:
+                driver.execute_script("arguments[0].click();", next_icon)
+                time.sleep(SLEEP_BETWEEN_PAGES)
+            except:
+                print("→ JavaScript click also failed → stopping loop")
+                break
+
+        page += 1
+
+    # ────────────────────────────────────────────────
+    print(f"\nDone! Collected {len(all_titles)} titles across {page} page(s).\n")
+
+    # Save to file
+    with open("all_card_titles.txt", "w", encoding="utf-8") as f:
+        for title in all_titles:
+            f.write(title + "\n")
+
+    # Preview
+    print("First 10 titles:")
+    for t in all_titles[:10]:
+        print(f"  • {t}")
+    if len(all_titles) > 10:
+        print("...")
+        print("Last 5:")
+        for t in all_titles[-5:]:
+            print(f"  • {t}")
+
+except Exception as e:
+    print(f"Critical error: {e.__class__.__name__} – {e}")
+
+finally:
+    try:
+        driver.quit()
+    except:
+        pass
+    print("\nBrowser closed.")
